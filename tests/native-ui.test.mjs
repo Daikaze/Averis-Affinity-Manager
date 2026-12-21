@@ -9,13 +9,14 @@ test("native V14 Affinity manager defaults and correct system target",()=>{
   assert.match(manifest.version,/^\d+\.\d+\.\d+$/);
   assert.equal(manifest.compatibility.verified,"14");
   assert.equal(manifest.relationships.systems[0].compatibility.minimum,"5.3.3");
-  assert.equal(manifest.relationships.systems[0].compatibility.maximum,"6.1.1");
-  assert.equal(manifest.relationships.systems[0].compatibility.verified,"6.1.1");
+  assert.equal(manifest.relationships.systems[0].compatibility.maximum,"6.1.2");
+  assert.equal(manifest.relationships.systems[0].compatibility.verified,"6.1.2");
   assert.ok(source.includes("const supportedDnd5e="));
   assert.ok(source.includes("frame:true,minimizable:true,resizable:true"));
   assert.ok(source.includes("window:{title:'Averis Affinity Manager'"));
   assert.ok(source.includes('aria-label="Affinity sections"'));
-  assert.ok(source.includes(`Affinity Manager v${manifest.version} targets`));
+  assert.ok(source.includes("Affinity Manager v${esc(game.modules.get(MODULE_ID)?.version)} targets"));
+  assert.ok(source.includes("D&D 5e ${esc(game.system.version)}"));
 });
 test("native CSS uses Foundry theme variables and scoped selectors",()=>{
   assert.ok(css.includes(".aam-window .window-content"));

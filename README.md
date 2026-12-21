@@ -1,3 +1,14 @@
+# Averis Affinity Manager 0.6.9
+
+Foundry V14 (14.367+) with D&D5e 5.3.3 or 6.0.6 through 6.1.2. Use the [installation manifest](https://raw.githubusercontent.com/Daikaze/Averis-Affinity-Manager/main/module.json) or update from Add-on Modules. No startup migration or manual restore is required.
+
+- The header and footer display the running system version.
+- Inline tabs use the sheet Actor, including unlinked NPC tokens.
+- Legacy Feature upgrades add missing activity IDs individually and leave existing effects and custom activities intact. New activities use activation.value. Ice Armor and Earth Sovereign use V14 duration and change fields.
+- Long-rest resets and Affinity removal explicitly clear obsolete flag entries. The 22 paths, 110 abilities, icons and progression rules are unchanged. Overload remains external.
+
+The package was tested with V14 core data models and simulated actor, activity and sheet interactions. A live world test is still recommended.
+
 ## v0.6.8 — Match Tidy Classic tab appearance
 
 - Aligns **Affinity** with the native **Actions / Attributes / Features / Effects** tabs. Uses the same tab classes, text-only label, spacing, theme colors, and underline indicator.
@@ -32,7 +43,7 @@ Corrected the system version parser and added tests for versions 6.0.6, 6.1.0, 6
 - Foundry V14 (14.367+) with D&D 5e 6.0.6–6.1.1. Compatibility metadata and in-game version checks now accept 6.1.1.
 - Affinity rules, saved actor data, 22 affinities, feature icons, GM-only DCs, and NPC/character tab integration are unchanged. Live testing in Foundry with D&D 5e 6.1.1 is still recommended.
 
-**Current Foundry V14 release:** v0.6.8. Use the stable [V14 installation manifest](https://raw.githubusercontent.com/Daikaze/Averis-Affinity-Manager/main/module.json) to check for updates. The V13 release is maintained separately.
+The V13 release is maintained separately.
 
 ## v0.4.0 — Nine new Special Affinities and player unlock visibility
 

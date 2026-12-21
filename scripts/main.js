@@ -1,12 +1,12 @@
 import {AFFINITIES,AFFINITY_MAP} from './catalog.mjs';
 import {registerAffinitySheetTabs} from './sheet-integration.mjs';
 import {redactDC} from './redact.mjs';
-import {syncActorFeatures,getOwnedFeatureIdentity,planAffinityIconUpdates,syncActorAffinityIcons} from './features.mjs';
+import {missingActivityUpdate,syncActorFeatures,getOwnedFeatureIdentity,planAffinityIconUpdates,syncActorAffinityIcons} from './features.mjs';
 import {MODULE_ID,DC_BY_LEVEL,CHECKS,MAX_NORMAL,normalizeState,emptyState,grantAffinity,gmSetLevel,gmAssignNpcAffinity,removeAffinity,nextCheck,attemptCheck,useAbility,longRest,maxUses,knownCount,clearTrainingCooldown,suppressFeature,visibleAffinityCatalog} from './engine.mjs';
 
 const SOCKET=`module.${MODULE_ID}`;
 const MIN_DND5E_VERSION='6.0.6';
-const MAX_DND5E_VERSION='6.1.1';
+const MAX_DND5E_VERSION='6.1.2';
 const compareDnd5eVersions=(a,b)=>{
  const parse=v=>/^\d+\.\d+\.\d+$/.test(String(v??''))?String(v).split('.').map(Number):null;
  const av=parse(a),bv=parse(b);
@@ -50,7 +50,22 @@ function markdown(text,gm=false){
 }
 function safeInput(raw){if(!raw)return null;if(raw instanceof FormData)return Object.fromEntries(raw.entries());if(raw?.object&&typeof raw.object==='object')return raw.object;return typeof raw==='object'?raw:null;}
 function actorById(id){const a=game.actors?.get?.(id);return isActor(a)?a:null;}
-async function persist(a,newState){if(!a||!a.canUserModify?.(game.user,'update'))throw Error('You cannot update this Actor.');await a.setFlag(MODULE_ID,'progress',newState);}
+async function persist(a,newState){if(!a||!a.canUserModify?.(game.user,'update'))throw Error('You cannot update this Actor.');
+ // Flag writes merge nested objects. Explicitly delete removed keys on V14
+ // so that a long rest or removal doesn't leave old counters behind.
+ const previous=profile(a);
+ const deletion=foundry.data?.operators?.ForcedDeletion;
+ const update={...newState};
+ for(const field of ['usage','known']){
+   update[field]={...newState[field]};
+   for(const key of Object.keys(previous[field])){
+     if(Object.hasOwn(newState[field],key))continue;
+     if(deletion)update[field][key]=new deletion();
+     else update[field]['-='+key]=null;
+   }
+ }
+ await a.setFlag(MODULE_ID,'progress',update);
+}
 const syncing=new Set();
 async function reconcileFeatures(a,progress=profile(a),{notify=true,affinityId=null,restore=false}={}){
  if(!isGM())throw Error('Only the GM can sync Affinity Features.');
@@ -206,7 +221,7 @@ async function activate(a,id,level){
  if(!ownership(a))throw Error('You do not own this character.');
  const aff=AFFINITY_MAP[id],ability=aff?.abilities?.find(s=>s.level===level);
  if(!ability||!profile(a).known[id]||profile(a).known[id].level<level)throw Error('Ability is not unlocked.');
- const useKey=a.id+':'+id+':'+level;
+ const useKey=(a.uuid??a.id)+':'+id+':'+level;
  if(using.has(useKey))throw Error('Ability use is already in progress.');
  const limit=maxUses(ability,pb(a)),used=profile(a).usage[id+':'+level]??0;
  if(limit!==null&&used>=limit)throw Error('No Long Rest uses remaining.');
@@ -218,8 +233,8 @@ async function activate(a,id,level){
  // all known Affinities and does not resurrect manually removed Features.
  if(!activities?.get?.('affinityActivate')&&!activities?.affinityActivate){
    if(typeof a.updateEmbeddedDocuments!=='function')throw Error('Actor cannot upgrade Activities.');
-   const definition=(await import('./features.mjs')).createFeatureData(id,level);
-   await a.updateEmbeddedDocuments('Item',[{_id:item.id,'system.activities':definition.system.activities,effects:definition.effects}],{averisAffinityManagedSync:true});
+   const update=missingActivityUpdate(item,id,level);
+   await a.updateEmbeddedDocuments('Item',[update],{averisAffinityManagedSync:true});
    item=a.items?.get?.(item.id)??a.items?.contents?.find?.(i=>i.id===item.id)??item;
    activities=item.system?.activities;
  }
@@ -248,8 +263,14 @@ class AffinityDashboard extends foundry.applications.api.ApplicationV2{
  constructor(opts={}){super(opts);this.actorId='';this.affinityId='fire';this.tab='abilities';this.search='';this.compact=false;this._resize=null;this.embedded=false;}
  async show(actor=null,affinity=null){if(actor)this.actorId=actor.id;if(affinity)this.affinityId=affinity;const w=Math.min(1160,Math.max(360,window.innerWidth-70)),h=Math.min(800,Math.max(340,window.innerHeight-80));if(!this.rendered){await this.render({force:true});this.setPosition({width:w,height:h});}else{this.bringToFront();await this.render({force:true});}}
  async _renderHTML(){
-  const actors=visibleActors();if(!actors.some(a=>a.id===this.actorId))this.actorId=actors[0]?.id??'';
-  const actor=actorById(this.actorId),state=profile(actor),gm=isGM(),catalog=visibleAffinityCatalog(state,gm),aff=catalog.find(a=>a.id===this.affinityId)??catalog[0]??null,known=aff?state.known[aff.id]:null,lv=known?.level??-1;
+  if(!this.embedded){
+    const actors=visibleActors();
+    if(!actors.some(a=>a.id===this.actorId))this.actorId=actors[0]?.id??'';
+  }
+  // An unlinked token can share its id with a different world Actor.
+  const actor=this.embedded?this.sheetActor:actorById(this.actorId);
+  if(this.embedded&&(!ownership(actor)||(actor.type==='npc'&&!isGM())))return document.createElement('section');
+  const state=profile(actor),gm=isGM(),catalog=visibleAffinityCatalog(state,gm),aff=catalog.find(a=>a.id===this.affinityId)??catalog[0]??null,known=aff?state.known[aff.id]:null,lv=known?.level??-1;
    if(!aff){
     const empty=document.createElement('section');empty.className='aam-shell';
     empty.innerHTML=`<div class="aam-top"><div class="aam-brand"><span class="aam-logo"><i class="fas fa-gem"></i></span><h1>Affinity Manager</h1></div></div><div class="aam-layout"><aside class="aam-sidebar"><div class="aam-sidebar-head"><label>CHARACTER</label>${this.embedded?`<div class="aam-actor-static"><i class="fas fa-user"></i> ${esc(actor?.name??'Character')}</div>`:`<select data-field="actorId" aria-label="Character">${actorOptions(this.actorId)}</select>`}</div><div class="aam-aff-list"></div></aside><main class="aam-main"><div class="aam-empty"><h3>No Affinities unlocked</h3><p>Your GM must unlock an Affinity before it becomes visible here.</p></div></main></div>`;
@@ -270,10 +291,10 @@ class AffinityDashboard extends foundry.applications.api.ApplicationV2{
    const grantButtons=gmNpc?npcGrant:(aff.special?'<button data-action="grant-special">Grant special</button>':'<button data-action="grant-innate">Grant innate</button><button data-action="grant-teacher">Learn from teacher</button><button data-action="mark-teacher">Mark Lv5 teacher</button>');
    const gmControls=gm&&actor?`<section class="aam-gm"><div class="aam-label"><i class="fas fa-crown"></i> GM CONTROL PANEL <span>PRIVATE DCs</span></div><div class="aam-gm-actions">${aff.unavailable?'<p>No source abilities supplied for this Affinity.</p>':known?levelButtons:grantButtons}</div>${known&&lv<5&&!gmNpc?`<div class="aam-gm-secret">Next: <b>${esc({con:'CON',arc:'Arcana',ins:'Insight'}[next?.check]??'Cooldown')}</b> · Target DC <b>${DC_BY_LEVEL[lv]}</b> · ${next?.reason?esc(next.reason):'Ready to check'}</div>`:''}</section>`:'';
   const playerCta=!gm&&actor&&known?`<button type="button" class="aam-request" data-action="request"><i class="fas fa-paper-plane"></i> ${known?'Request upgrade training':'Request to learn Affinity'}</button>`:'';
-  const footer=`<footer class="aam-footer"><button type="button" data-action="long-rest"><i class="fas fa-bed"></i> Reset Affinity Uses (Long Rest)</button>${gm?'<button type="button" data-action="sync-features" title="Reconcile current Affinity levels with native D&D Features"><i class="fas fa-arrows-rotate"></i> Restore Features</button>':''}<span><i class="fas fa-shield-alt"></i> Powered by D&D 5e 6.0.6 · GM-approved progression</span><span>Ability effects are GM-adjudicated</span></footer>`;
+  const footer=`<footer class="aam-footer"><button type="button" data-action="long-rest"><i class="fas fa-bed"></i> Reset Affinity Uses (Long Rest)</button>${gm?'<button type="button" data-action="sync-features" title="Reconcile current Affinity levels with native D&D Features"><i class="fas fa-arrows-rotate"></i> Restore Features</button>':''}<span><i class="fas fa-shield-alt"></i> Powered by D&D 5e ${esc(game.system.version)} · GM-approved progression</span><span>Ability effects are GM-adjudicated</span></footer>`;
   const history=state.history.filter(e=>gm||!e.id||!!state.known[e.id]).slice(-35).reverse().map(e=>`<div class="aam-event"><span>${esc((AFFINITY_MAP[e.id]?.name??'Affinity'))}</span><b>${esc(e.type==='check'?`${{con:'CON',arc:'Arcana',ins:'Insight'}[e.check]??'Check'} ${e.pass?'Passed':'Failed'}`:e.type==='grant'?'Learned':e.type==='use'?e.ability:e.type==='long-rest'?'Long Rest':e.type==='cooldown-reset'?'Cooldown cleared':e.type==='gm-set'?'GM level set':e.type==='remove'?'Removed':e.type)}</b><small>${e.levelUp?'Level Up!':e.type==='check'?`Step for Lv ${e.level}`:e.source??''}</small></div>`).join('')||'<div class="aam-empty">No Affinity history yet.</div>';
   const content=this.tab==='abilities'?`<div class="aam-cards">${abilityCards}</div>`:this.tab==='training'?`<div class="aam-info-card"><h3>Upgrade Path</h3><p>Each upgrade requires three successful checks in order: Constitution, Arcana and Insight.</p><p>Successful checks are saved, even when a later check fails. Retry waiting times are governed by world time.</p>${known?`<div class="aam-check-track">${CHECKS.map(c=>`<div class="${known.successes.includes(c)?'done':''}"><i class="fas ${known.successes.includes(c)?'fa-circle-check':'fa-circle'}"></i><b>${{con:'Constitution',arc:'Arcana',ins:'Insight'}[c]}</b><span>${known.successes.includes(c)?'Success':'Pending'}</span>${gm&&lv<5?`<small>DC ${DC_BY_LEVEL[lv]}</small>`:''}</div>`).join('')}</div><p>${next?.reason?`Training status: ${esc(next.reason)}${next.remaining?` — ${days(next.remaining)} remaining`:''}`:next?.check?`Next check: ${{con:'Constitution',arc:'Arcana',ins:'Insight'}[next.check]}`:'Maximum level achieved.'}</p>`:'<p>Learn an Affinity first to begin training.</p>'}</div>`:`<div class="aam-history">${history}</div>`;
-  const html=`<section class="aam-shell" style="--aff-color:${aff.color}"><div class="aam-top"><div class="aam-brand"><span class="aam-logo"><i class="fas fa-gem"></i></span><div><h1>Affinity Manager</h1></div></div><div class="aam-top-status"><span>${gm?'GM Controls':'Player View'}</span><b>D&D 5e 6.0.6</b></div></div><div class="aam-layout"><aside class="aam-sidebar"><div class="aam-sidebar-head"><label>CHARACTER</label>${this.embedded?`<div class="aam-actor-static"><i class="fas fa-user"></i> ${esc(actor?.name??"Character")}</div>`:`<select data-field="actorId" aria-label="Character">${actorOptions(this.actorId)}</select>`}<div class="aam-limit">${gmNpc?`Assigned ${Object.keys(state.known).length} <small>NPC · GM managed</small>`:`Known ${normal} / ${MAX_NORMAL} <small>Special excluded</small>`}</div></div><div class="aam-sidebar-title">AVAILABLE AFFINITIES <span>${catalog.length}</span></div><div class="aam-aff-list">${tiles}</div></aside><main class="aam-main"><div class="aam-aff-hero"><div class="aam-glow"></div><div class="aam-hero-icon">${icons(aff)}</div><div class="aam-hero-content"><small>AFFINITY PATH</small><h2>${esc(aff.name)}</h2><p>${pill} ${aff.special?'<span class="aam-pill special">Special</span>':''}</p>${progress}</div></div><div class="aam-tab-bar" role="navigation" aria-label="Affinity sections"><button type="button" data-action="tab" data-id="abilities" class="${this.tab==='abilities'?'current':''}"><i class="fas fa-book-open"></i> Abilities</button><button type="button" data-action="tab" data-id="training" class="${this.tab==='training'?'current':''}"><i class="fas fa-chart-line"></i> Training</button><button type="button" data-action="tab" data-id="history" class="${this.tab==='history'?'current':''}"><i class="fas fa-clock-rotate-left"></i> History</button></div><div class="aam-main-scroll">${content}</div><div class="aam-bottom">${gmControls}${playerCta}${footer}</div></main></div></section>`;
+  const html=`<section class="aam-shell" style="--aff-color:${aff.color}"><div class="aam-top"><div class="aam-brand"><span class="aam-logo"><i class="fas fa-gem"></i></span><div><h1>Affinity Manager</h1></div></div><div class="aam-top-status"><span>${gm?'GM Controls':'Player View'}</span><b>D&D 5e ${esc(game.system.version)}</b></div></div><div class="aam-layout"><aside class="aam-sidebar"><div class="aam-sidebar-head"><label>CHARACTER</label>${this.embedded?`<div class="aam-actor-static"><i class="fas fa-user"></i> ${esc(actor?.name??"Character")}</div>`:`<select data-field="actorId" aria-label="Character">${actorOptions(this.actorId)}</select>`}<div class="aam-limit">${gmNpc?`Assigned ${Object.keys(state.known).length} <small>NPC · GM managed</small>`:`Known ${normal} / ${MAX_NORMAL} <small>Special excluded</small>`}</div></div><div class="aam-sidebar-title">AVAILABLE AFFINITIES <span>${catalog.length}</span></div><div class="aam-aff-list">${tiles}</div></aside><main class="aam-main"><div class="aam-aff-hero"><div class="aam-glow"></div><div class="aam-hero-icon">${icons(aff)}</div><div class="aam-hero-content"><small>AFFINITY PATH</small><h2>${esc(aff.name)}</h2><p>${pill} ${aff.special?'<span class="aam-pill special">Special</span>':''}</p>${progress}</div></div><div class="aam-tab-bar" role="navigation" aria-label="Affinity sections"><button type="button" data-action="tab" data-id="abilities" class="${this.tab==='abilities'?'current':''}"><i class="fas fa-book-open"></i> Abilities</button><button type="button" data-action="tab" data-id="training" class="${this.tab==='training'?'current':''}"><i class="fas fa-chart-line"></i> Training</button><button type="button" data-action="tab" data-id="history" class="${this.tab==='history'?'current':''}"><i class="fas fa-clock-rotate-left"></i> History</button></div><div class="aam-main-scroll">${content}</div><div class="aam-bottom">${gmControls}${playerCta}${footer}</div></main></div></section>`;
   const el=document.createElement('div');el.innerHTML=html;return el.firstElementChild;
  }
  _replaceHTML(rendered,content){content.replaceChildren(rendered);}
@@ -291,7 +312,7 @@ class AffinityDashboard extends foundry.applications.api.ApplicationV2{
    this._resize.observe(root);
   }
   root.querySelector('[data-field="actorId"]')?.addEventListener('change',e=>{this.actorId=e.target.value;void this.render({force:true}).catch(err);});
-  for(const btn of root.querySelectorAll('button[data-action]'))btn.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();const action=btn.dataset.action,id=btn.dataset.id,actor=actorById(this.actorId),aff=this.affinityId;try{
+  for(const btn of root.querySelectorAll('button[data-action]'))btn.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();const action=btn.dataset.action,id=btn.dataset.id,actor=this.embedded?this.sheetActor:actorById(this.actorId),aff=this.affinityId;try{
    if(action==='affinity'){this.affinityId=id;this.tab='abilities';await this.render({force:true});return;}
    if(action==='tab'){this.tab=id;await this.render({force:true});return;}
    if(!actor)throw Error('Select a character.');
@@ -362,6 +383,7 @@ function mountInlineAffinity({app,actor,host,prior}){
   };
   inlineViews.set(app,view);
  }
+ view.sheetActor=actor;
  view.host=host;
  prior.refresh=()=>{if(view.host?.isConnected!==false)return view.render();};
  prior.dispose=()=>{view._generation++;view._resize?.disconnect();view.host=null;inlineViews.delete(app);};
@@ -399,7 +421,7 @@ Hooks.once('init',()=>{
  game.keybindings.register(MODULE_ID,'open',{name:'Open Averis Affinity Manager',editable:[{key:'KeyA',modifiers:['ALT']}],onDown:()=>{void openSafe();return true;},restricted:false});
  game.modules.get(MODULE_ID).api={open,grantAffinity:grant,assignNpcAffinity:assignNpc,removeAffinity:removeKnown,useSelected:activate,syncFeatures:reconcileFeatures,resetUses,getProgress:profile,getCatalog:()=>isGM()?AFFINITIES:AFFINITIES.filter(a=>visibleActors().some(actor=>!!profile(actor).known[a.id]))};
 });
-Hooks.once('ready',()=>{if(!supportedDnd5e())warn(`Averis Affinity Manager v0.6.8 targets D&D 5e 5.3.3 or ${MIN_DND5E_VERSION}–${MAX_DND5E_VERSION} on Foundry V14.`);game.socket?.on(SOCKET,msg=>void handleRequest(msg).catch(err));});
+Hooks.once('ready',()=>{if(!supportedDnd5e())warn(`Averis Affinity Manager v${esc(game.modules.get(MODULE_ID)?.version)} targets D&D 5e 5.3.3 or ${MIN_DND5E_VERSION}–${MAX_DND5E_VERSION} on Foundry V14.`);game.socket?.on(SOCKET,msg=>void handleRequest(msg).catch(err));});
 Hooks.on('updateActor',a=>{if(dashboard?.rendered&&a.id===dashboard.actorId)void dashboard.render({force:true}).catch(err);sheetTabs.refreshActor(a);});
 
 Hooks.on('deleteItem',(item,options={},userId)=>{

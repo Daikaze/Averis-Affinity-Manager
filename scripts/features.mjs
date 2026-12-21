@@ -90,6 +90,31 @@ export function planFeatureSync(rawProgress,items=[],{affinityId=null,restore=fa
  }
  return {creates,deleteIds,expectedCount:desired.size};
 }
+// D&D5e 6.1.2 ActivityCollection.toObject() returns an array. Patch by
+// activity ID only, never spread that array into a mapping or replace Effects.
+export function missingActivityUpdate(item,id,level){
+ const update={_id:item.id};
+ const activities=item.system?.activities;
+ const defaults=createFeatureData(id,level).system.activities;
+ for(const [key,activity] of Object.entries(defaults)){
+   if(activities?.get?.(key)||activities?.[key]||item._source?.system?.activities?.[key])continue;
+   if(activity.effects){
+     // An older item may have no matching AC effect or a custom one.
+     // Only reference a module effect that is actually embedded on this item.
+     const effects=item.effects?.contents??item.effects??[];
+     const effect=Array.from(effects).find(e=>{
+       const meta=e.flags?.[MODULE_ID];
+       return meta?.featureBuff&&meta.affinityId===id&&Number(meta.level)===level;
+     });
+     const effectId=effect?.id??effect?._id;
+     if(effectId)activity.effects=[{_id:effectId}];
+     else delete activity.effects;
+   }
+   update['system.activities.'+key]=activity;
+ }
+ return update;
+}
+
 /** Tagged deletes are deliberately excluded from the manual delete hook. */
 export async function syncActorFeatures(actor,progress,options={}){
  if(!actor||typeof actor.createEmbeddedDocuments!=='function'||typeof actor.deleteEmbeddedDocuments!=='function')
@@ -107,14 +132,8 @@ export async function syncActorFeatures(actor,progress,options={}){
   const legacyIcon=isLegacyAffinityIcon(item.img);
   if(hasUtility&&!legacyIcon)continue;
   const [id,level]=key.split(':');
-  const update={_id:item.id};
+  const update=hasUtility?{_id:item.id}:missingActivityUpdate(item,id,Number(level));
   if(legacyIcon)update.img=featureIconPath(id,Number(level));
-  if(!hasUtility){
-    const original=createFeatureData(id,Number(level));
-    const existing=item.system?.activities;
-    const raw=existing?.toObject?.()??(existing&&typeof existing==='object'&&!Array.isArray(existing)?existing:{});
-    update['system.activities']={...raw,...original.system.activities};
-  }
   upgrades.push(update);
  }
  if(plan.deleteIds.length)await actor.deleteEmbeddedDocuments('Item',plan.deleteIds,{averisAffinityManagedSync:true});

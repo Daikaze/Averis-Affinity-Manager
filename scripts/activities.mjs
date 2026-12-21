@@ -41,7 +41,7 @@ export function makeActivityBundle(ability){
  const activation=activationFromDescription(desc);
  const parts=damageParts(desc);
  const primary={_id:"affinityActivate",type:"utility",name:"Activate "+ability.title,
-   activation:{type:activation,cost:1,override:true},
+   activation:{type:activation,value:1,override:true},
    description:{chatFlavor:"Resolve conditional effects, saving throws, and movement using the Affinity rules. GM adjudicates secret DCs."},
    consumption:{targets:[],spellSlot:false},
    roll:{prompt:false}
@@ -52,7 +52,7 @@ export function makeActivityBundle(ability){
   const m=cleaned(desc).match(/\b(Ranged|Melee)\s+(Weapon|Spell)\s+Attack\b/i);
   if(m){
    actions.affinityStrike01={_id:"affinityStrike01",type:"attack",name:"Attack and Damage",
-     activation:{type:activation,cost:1,override:true},
+     activation:{type:activation,value:1,override:true},
      attack:{type:{value:m[1].toLowerCase(),classification:m[2].toLowerCase()}},
      damage:{includeBase:false,parts:[parts[0]]},
      consumption:{targets:[],spellSlot:false}
@@ -63,12 +63,12 @@ export function makeActivityBundle(ability){
  // (e.g. marked targets, poison-over-time, and trigger reactions) immediately.
  if(safeAttack&&parts.length>1){
    actions.aamExtraDamage01={_id:'aamExtraDamage01',type:'damage',name:'Conditional Bonus Damage (GM adjudicates)',
-    activation:{type:'',cost:1,override:true},
+    activation:{type:'',value:1,override:true},
     damage:{parts:[parts[1]]},consumption:{targets:[],spellSlot:false}};
  }
  if(!safeAttack&&parts.length===1){
    actions.affinityDamage01={_id:"affinityDamage01",type:"damage",name:"Roll Damage (GM adjudicates trigger)",
-    activation:{type:"",cost:1,override:true},
+    activation:{type:"",value:1,override:true},
     damage:{parts:[parts[0]]},
     consumption:{targets:[],spellSlot:false}
    };
@@ -77,7 +77,7 @@ export function makeActivityBundle(ability){
  const h=cleaned(desc).match(/\b(?:Restore|Regain|Heals?|Healing)\b[^\n]{0,40}?\b(\d+)d(4|6|8|10|12)(?:\s*\+\s*(PB|\d+))?\s*(?:HP|Hit Points)?\b/i);
  if(h){
   actions.affinityHeal0001={_id:"affinityHeal0001",type:"heal",name:"Restore Hit Points (if chosen)",
-    activation:{type:"",cost:1,override:true},
+    activation:{type:"",value:1,override:true},
     healing:{number:Number(h[1]),denomination:Number(h[2]),types:["healing"],bonus:h[3]?.toLowerCase()==="pb"?"@prof":h[3]??""},
     consumption:{targets:[],spellSlot:false}
   };
@@ -97,8 +97,8 @@ export function makeActiveEffects(affinityId,level){
   name:'Affinity: +'+ac+' AC (1 minute)',
   img:'icons/svg/shield.svg',
   transfer:false,disabled:false,
-  duration:{seconds:60},
-  changes:[{key:'system.attributes.ac.bonus',mode:2,value:String(ac),priority:20}],
+  duration:{value:60,units:'seconds'},
+  system:{changes:[{key:'system.attributes.ac.bonus',type:'add',value:ac,priority:20}]},
   flags:{'averis-affinity-manager':{featureBuff:true,affinityId,level}}
  }];
 }

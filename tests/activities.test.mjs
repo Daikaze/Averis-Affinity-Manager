@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {AFFINITIES} from '../scripts/catalog.mjs';
 import {makeActivityBundle,damageParts} from '../scripts/activities.mjs';
 import {createFeatureData} from '../scripts/features.mjs';
-test('each of the 110 abilities has at least one native DnD5e 6.0.6 activity',()=>{
+test('each of the 110 abilities has at least one native DnD5e 6.1.2 activity',()=>{
  let n=0;
  for(const a of AFFINITIES)for(const ability of a.abilities){
   const data=createFeatureData(a.id,ability.level);
@@ -12,6 +12,8 @@ test('each of the 110 abilities has at least one native DnD5e 6.0.6 activity',()
   assert.equal(activities.affinityActivate.type,'utility');
   for(const [key,activity] of Object.entries(activities)){
    assert.equal(activity._id,key);
+   assert.equal(activity.activation.value,1);
+   assert.equal(activity.activation.cost,undefined);
    assert.ok(['attack','damage','heal','utility'].includes(activity.type));
    assert.deepEqual(activity.consumption.targets,[]);
    assert.equal(activity.consumption.spellSlot,false);
@@ -48,4 +50,14 @@ test('variable saves do not reveal private GM DC in native item activities',()=>
 test('damage parser requires damage word and damage type, never turns incidental dice into damage',()=>{
  assert.equal(damageParts('Gains 1d8 Temporary HP').length,0);
  assert.equal(damageParts('1d8 Force Damage')[0].types[0],'force');
+});
+
+test('V14 armor effects have one minute duration and an embedded effect reference',()=>{
+ for(const [id,level,bonus] of [['ice',2,1],['earth',5,2]]){
+  const item=createFeatureData(id,level);
+  const [effect]=item.effects;
+  assert.deepEqual(effect.duration,{value:60,units:'seconds'});
+  assert.equal(item.system.activities.affinityActivate.effects[0]._id,effect._id);
+  assert.deepEqual(effect.system.changes,[{key:'system.attributes.ac.bonus',type:'add',value:bonus,priority:20}]);
+ }
 });

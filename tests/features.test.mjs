@@ -137,3 +137,19 @@ test('remove Affinity deletes only that family and does not restore another miss
  assert.equal(plan.deleteIds.length,1);
  assert.equal(plan.deleteIds[0],actor.items.contents.find(x=>x.flags['averis-affinity-manager'].key==='earth:1').id);
 });
+
+test('6.1.2 legacy upgrade adds only missing activities without replacing edited attacks or effects',async()=>{
+ const state=gmSetLevel(grantAffinity(emptyState(),'fire'),'fire',1);
+ const item=createFeatureData('fire',1);
+ item.id='owned';
+ item.system.activities=new Map([['affinityStrike01',{_id:'affinityStrike01',name:'Custom strike'}]]);
+ item.system.activities.toObject=()=>Array.from(item.system.activities.values());
+ let updates;
+ const actor={items:{contents:[item]},createEmbeddedDocuments:assert.fail,deleteEmbeddedDocuments:assert.fail,
+   async updateEmbeddedDocuments(type,rows){assert.equal(type,'Item');updates=rows;}};
+ await syncActorFeatures(actor,state);
+ assert.equal(updates.length,1);
+ assert.deepEqual(Object.keys(updates[0]).sort(),['_id','system.activities.aamExtraDamage01','system.activities.affinityActivate']);
+ assert.equal(updates[0]['system.activities.aamExtraDamage01'].type,'damage');
+ assert.equal(updates[0]['system.activities.affinityActivate'].type,'utility');
+});
